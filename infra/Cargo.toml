@@ -110,7 +110,7 @@ test-helper = ["dep:tempfile"]
 serial_test = "3"
 # Validates the shipped workflow documents against jobworkerp's workflow
 # JSON Schema; no remote references are resolved.
-jsonschema = { version = "0.46", default-features = false }
+jsonschema = { version = "0.65", default-features = false }
 # Test-only: the s3/minio roundtrip tests (s3.rs, #[ignore]) HTTP-GET the
 # presigned URL to assert the body matches (spec §6.1). minio is plain
 # HTTP so no TLS feature is needed; kept out of default features so the

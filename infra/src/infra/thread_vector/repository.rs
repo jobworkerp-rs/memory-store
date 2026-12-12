@@ -12,7 +12,9 @@ pub use crate::infra::memory_vector::repository::IndexStats;
 use crate::infra::memory_vector::repository::{
     ExistingVectorIndex, ensure_vector_index_inner, probe_existing_vector_index,
 };
-use crate::infra::memory_vector::repository::{apply_vector_query_options, create_vector_index};
+use crate::infra::memory_vector::repository::{
+    add_sql_expression_columns, apply_vector_query_options, create_vector_index,
+};
 use crate::infra::memory_vector::repository::{create_index_with_retry, drop_fts_index};
 use arc_swap::ArcSwap;
 use arrow_array::{
@@ -25,7 +27,6 @@ use futures::StreamExt;
 use lancedb::Table;
 use lancedb::index::{Index, IndexType};
 use lancedb::query::{ColumnOrdering, ExecutableQuery, QueryBase};
-use lancedb::table::NewColumnTransform;
 use std::collections::HashSet;
 use std::sync::Arc;
 #[cfg(test)]
@@ -59,8 +60,7 @@ async fn add_legacy_message_time_columns_if_missing(
     if columns.is_empty() {
         return Ok(schema);
     }
-    table
-        .add_columns(NewColumnTransform::SqlExpressions(columns), None)
+    add_sql_expression_columns(table, columns)
         .await
         .map_err(|e| anyhow::anyhow!("LanceDB add thread message time columns failed: {e}"))?;
     schema = table.schema().await.map_err(|e| {
@@ -301,7 +301,7 @@ impl ThreadVectorRepositoryImpl {
             self.config.vector_index,
             self.config.distance_type,
             true,
-        )
+        )?
         .limit(1);
         let mut stream = query
             .execute()
@@ -853,7 +853,7 @@ impl ThreadVectorRepositoryImpl {
             self.config.vector_index,
             self.config.distance_type,
             self.vector_index_active.load(Ordering::Acquire),
-        );
+        )?;
         // N-row: `limit` is the caller's entity-level distinct target. The
         // app's staged over-fetch loop sizes it large enough that one long
         // thread (many chunk rows) cannot starve the result; fetching a
@@ -1366,7 +1366,7 @@ impl ThreadVectorRepositoryImpl {
             self.config.vector_index,
             self.config.distance_type,
             self.vector_index_active.load(Ordering::Acquire),
-        )
+        )?
         .select(lancedb::query::Select::columns(&["thread_id"]));
 
         if let Some(sql) = filter_sql {
@@ -1409,7 +1409,7 @@ impl ThreadVectorRepositoryImpl {
             self.config.vector_index,
             self.config.distance_type,
             self.vector_index_active.load(Ordering::Acquire),
-        )
+        )?
         .select(lancedb::query::Select::columns(&["thread_id"]));
 
         if let Some(sql) = filter_sql {

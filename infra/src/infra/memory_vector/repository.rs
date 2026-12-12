@@ -420,20 +420,22 @@ pub(crate) async fn drop_fts_index(table: &Table) -> anyhow::Result<()> {
 ///   from a previous boot would still be used by default, contradicting
 ///   the `*_VECTOR_INDEX_ENABLED=false` contract.
 /// - `nprobes`: only meaningful with an index, so applied only when one
-///   is active.
+///   is active. LanceDB rejects zero; config loading already filters it
+///   out, so the error is reachable only from a hand-built config.
 pub(crate) fn apply_vector_query_options(
     query: VectorQuery,
     cfg: VectorIndexConfig,
     distance_type: DistanceType,
     index_active: bool,
-) -> VectorQuery {
-    let mut query = query.distance_type(distance_type.into());
+) -> lancedb::Result<VectorQuery> {
+    let query = query.distance_type(distance_type.into());
     if !cfg.enabled {
-        query = query.bypass_vector_index();
+        Ok(query.bypass_vector_index())
     } else if index_active {
-        query = query.nprobes(cfg.nprobes);
+        query.nprobes(cfg.nprobes)
+    } else {
+        Ok(query)
     }
-    query
 }
 
 /// Shared ANN-index ensure logic for both the memory and thread
@@ -1349,7 +1351,7 @@ impl MemoryVectorRepositoryImpl {
             self.config.vector_index,
             self.config.distance_type,
             self.vector_index_active.load(Ordering::Acquire),
-        );
+        )?;
         query = query.limit(limit);
 
         if let Some(f) = filter {
@@ -1760,7 +1762,7 @@ impl MemoryVectorRepositoryImpl {
             self.config.vector_index,
             self.config.distance_type,
             self.vector_index_active.load(Ordering::Acquire),
-        )
+        )?
         .select(lancedb::query::Select::columns(&["memory_id"]));
 
         if let Some(sql) = filter_sql {
@@ -1807,7 +1809,7 @@ impl MemoryVectorRepositoryImpl {
             self.config.vector_index,
             self.config.distance_type,
             self.vector_index_active.load(Ordering::Acquire),
-        )
+        )?
         .select(lancedb::query::Select::columns(&["memory_id"]));
 
         if let Some(sql) = filter_sql {
@@ -2548,6 +2550,20 @@ impl MemoryVectorRepositoryImpl {
     }
 }
 
+/// Add columns filled from SQL expressions (`(name, expression)` pairs).
+/// Shared by the memory and thread legacy-schema migrations.
+pub(crate) async fn add_sql_expression_columns(
+    table: &Table,
+    columns: Vec<(String, String)>,
+) -> lancedb::Result<()> {
+    table
+        .add_columns()
+        .transform(NewColumnTransform::SqlExpressions(columns))
+        .execute()
+        .await?;
+    Ok(())
+}
+
 /// Evolve a legacy LanceDB table (`memory_vector` or `thread_vector`,
 /// both of which gained `memory_kind` at the same schema revision) in
 /// place by backfilling a constant `memory_kind = RAW` column
@@ -2566,16 +2582,12 @@ pub(crate) async fn add_legacy_memory_kind_column_if_missing(
 
     // Before MemoryKind existed every vector record was interpreted as a
     // RAW memory. The offline migration later replaces generated rows.
-    table
-        .add_columns(
-            NewColumnTransform::SqlExpressions(vec![(
-                "memory_kind".to_string(),
-                "CAST(1 AS INT)".to_string(),
-            )]),
-            None,
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!("LanceDB add memory_kind column failed: {e}"))?;
+    add_sql_expression_columns(
+        table,
+        vec![("memory_kind".to_string(), "CAST(1 AS INT)".to_string())],
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("LanceDB add memory_kind column failed: {e}"))?;
     table
         .schema()
         .await
@@ -3554,6 +3566,45 @@ mod test {
         let schema = repo.table.load_full().schema().await.unwrap();
         let field = schema.field_with_name("memory_kind").unwrap();
         assert_eq!(field.data_type(), &DataType::Int32);
+    }
+
+    #[tokio::test]
+    async fn vector_query_options_reject_zero_nprobes_only_when_applied() -> anyhow::Result<()> {
+        let dim = 8;
+        let (config, _db) = TestDb::config(dim);
+        let repo = MemoryVectorRepositoryImpl::new(config).await?;
+        let table = repo.table.load_full();
+        let probe = vec![0.0_f32; dim];
+        let zero = VectorIndexConfig {
+            nprobes: 0,
+            ..VectorIndexConfig::default()
+        };
+
+        let disabled = VectorIndexConfig {
+            enabled: false,
+            ..zero
+        };
+        let one = VectorIndexConfig { nprobes: 1, ..zero };
+        for (cfg, index_active, expect_err, why) in [
+            (zero, true, true, "nprobes=0 is rejected on an active index"),
+            (zero, false, false, "nprobes is skipped without an index"),
+            (
+                disabled,
+                true,
+                false,
+                "nprobes is skipped on the bypass path",
+            ),
+            (one, true, false, "the smallest valid nprobes is accepted"),
+        ] {
+            let result = apply_vector_query_options(
+                table.query().nearest_to(probe.as_slice())?,
+                cfg,
+                DistanceType::Cosine,
+                index_active,
+            );
+            assert_eq!(result.is_err(), expect_err, "{why}");
+        }
+        Ok(())
     }
 
     // ===== Vector (ANN) index tests =====

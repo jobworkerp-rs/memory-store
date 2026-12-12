@@ -181,8 +181,9 @@ impl VectorIndexConfig {
 
     /// Read the vector-index settings from environment variables, trying
     /// each name in `prefixes` order (e.g. thread config tries
-    /// `THREAD_*` first, then falls back to `MEMORY_*`). Unset or
-    /// unparsable values fall back to [`Default`].
+    /// `THREAD_*` first, then falls back to `MEMORY_*`). Unset, unparsable
+    /// or out-of-range values fall back to [`Default`]; `nprobes = 0` is
+    /// out of range because LanceDB rejects it at query time.
     pub fn from_env_with_prefixes(prefixes: &[&str]) -> Self {
         let default = Self::default();
         let lookup = |suffix: &str| -> Option<String> {
@@ -199,6 +200,7 @@ impl VectorIndexConfig {
                 .unwrap_or(default.min_rows),
             nprobes: lookup("VECTOR_INDEX_NPROBES")
                 .and_then(|v| v.parse().ok())
+                .filter(|n| *n > 0)
                 .unwrap_or(default.nprobes),
         }
     }
@@ -1350,6 +1352,26 @@ mod tests {
 
         let cfg = VectorIndexConfig::from_env_with_prefixes(&["MEMORY_"]);
         assert_eq!(cfg.min_rows, VectorIndexConfig::default().min_rows);
+
+        clear_vector_index_env();
+    }
+
+    #[test]
+    #[serial]
+    fn vector_index_config_zero_nprobes_env_falls_back() {
+        clear_vector_index_env();
+
+        // Zero is invalid for LanceDB, so it is treated like an unparsable
+        // value: the default applies (the lower-precedence prefix does not).
+        set_env("THREAD_VECTOR_INDEX_NPROBES", "0");
+        set_env("MEMORY_VECTOR_INDEX_NPROBES", "7");
+        let cfg = VectorIndexConfig::from_env_with_prefixes(&["THREAD_", "MEMORY_"]);
+        assert_eq!(cfg.nprobes, VectorIndexConfig::default().nprobes);
+
+        // 1 is the smallest accepted value.
+        set_env("MEMORY_VECTOR_INDEX_NPROBES", "1");
+        let cfg = VectorIndexConfig::from_env_with_prefixes(&["MEMORY_"]);
+        assert_eq!(cfg.nprobes, 1);
 
         clear_vector_index_env();
     }

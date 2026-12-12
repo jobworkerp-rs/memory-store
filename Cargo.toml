@@ -16,7 +16,7 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "0.0.26"
+version = "0.0.27"
 edition = "2024"
 authors = ["sutr"]
 description = "Memory management service for LLM applications"
@@ -40,7 +40,7 @@ async-trait = { version = "0.1" }
 aws-config = { version = "1", default-features = false, features = ["rt-tokio", "behavior-version-latest"] }
 aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }
 aws-credential-types = { version = "1" }
-base64 = { version = "0.22" }
+base64 = { version = "0.23" }
 bytes = { version = "1" }
 #cc = "1.1"
 clap = { version = "4.5", features = ["derive"] }
@@ -96,20 +96,20 @@ url = { version = "2" }
 # `datafusion`. Mismatched arrow/datafusion majors surface as E0271/E0308
 # `RecordBatch`/`RecordBatchReader` type mismatches at the lancedb API
 # boundary (the two crates are then in the graph twice). The current set:
-#   lancedb 0.33  -> lance-index 9.0 -> arrow 58 / datafusion 54
+#   lancedb 0.42  -> lance-index 15.0 -> arrow 59 / datafusion 55
 # When raising lancedb, re-check the transitive arrow/datafusion majors
 # (`cargo tree -i arrow` / `-i datafusion-common`) and align them here.
 # The `infra` crate's `lindera` dep must also track the version that
 # `lance-index`'s `tokenizer-lindera` uses (currently 3.x) — otherwise the
 # highlight-side tokenizer diverges from the index tokenizer. See
 # `infra/Cargo.toml`.
-lancedb = { version = "0.33" }
-arrow = { version = "58", default-features = false }
-arrow-array = { version = "58" }
-arrow-schema = { version = "58" }
-lance-index = { version = "9.0" }
-datafusion-common = { version = "54" }
-datafusion-expr = { version = "54" }
+lancedb = { version = "0.42" }
+arrow = { version = "59", default-features = false }
+arrow-array = { version = "59" }
+arrow-schema = { version = "59" }
+lance-index = { version = "15.0" }
+datafusion-common = { version = "55" }
+datafusion-expr = { version = "55" }
 rand = { version = "0.10" }
 
 #[workspace.lints.rust]
